@@ -148,3 +148,5 @@ main{grid-template-rows:14px minmax(0,1fr) 76px 16px 64px 14px}
 @media(max-height:480px){main{grid-template-rows:12px minmax(0,1fr) 48px 14px 52px}.filmstrip{height:48px}.film-thumb{height:44px}}
 main:has(#filmstrip[hidden]){grid-template-rows:14px minmax(0,1fr) 0px 16px 64px 14px}
 @media(max-width:680px){main:has(#filmstrip[hidden]){grid-template-rows:12px minmax(0,1fr) 0px 15px 62px 12px}}
+
+.photo-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:#f7f3fb;color:#74548b;font-size:13px;z-index:2}.loading-ring{width:34px;height:34px;border:3px solid #dfd0ee;border-top-color:#8544c9;border-radius:50%;animation:photoSpin .8s linear infinite}#retryPhoto{padding:9px 18px;font-size:12px}@keyframes photoSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.loading-ring{animation:none}}

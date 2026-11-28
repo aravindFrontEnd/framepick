@@ -5,15 +5,16 @@ try { choices = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch {}
 const status = p => choices[p.id] || 'pending';
 const queue = () => photos.filter(p => mode === 'hold' ? heldPass.includes(p.id) : status(p) === 'pending');
 let focusedPhotoId = null;
+let isPhotoLoading=false,photoReady=false,displayedSource=null,loadVersion=0;
 const current = () => photos.find(p => p.id === focusedPhotoId) || queue()[0];
 function save() { try { localStorage.setItem(storageKey, JSON.stringify(choices)); } catch {} }
 function render() {
   const p = current();
-  $('#photo').style.display = p ? 'block' : 'none';
+  $('#photo').style.display = p && photoReady ? 'block' : 'none';
   $('#message').hidden = !!p;
-  if (p) { $('#photo').src = imageSource(p); $('#photo').alt = p.name; $('#filename').textContent = p.name; }
-  else { $('#photo').removeAttribute('src'); $('#filename').textContent = ''; $('#message').textContent = photos.length ? 'Done.' : 'Select photos to start.'; }
-  for (const id of ['reject','hold','choose']) $('#' + id).disabled = !p;
+  if(p){loadCurrentPhoto(p);}
+  else { loadVersion++;isPhotoLoading=false;photoReady=false;displayedSource=null;$('#photoLoading').hidden=true;$('#photo').removeAttribute('src'); $('#filename').textContent = ''; $('#message').textContent = photos.length ? 'Done.' : 'Select photos to start.'; }
+  for (const id of ['reject','hold','choose']) $('#' + id).disabled = !p || isPhotoLoading || !photoReady || animating;
   $('#selection').hidden = !photos.some(p => status(p) === 'chosen');
   updatePolish(); renderFilmstrip();
 }
@@ -28,7 +29,7 @@ function updatePolish() {
   $('#chosenCount').textContent = selected().length;
   $('#reviewCount').textContent = reviewed + ' / ' + photos.length + ' reviewed';
   $('#holdCount').textContent = held + ' for later';
-  $('#undo').disabled = !history.length || animating;
+  $('#undo').disabled = !history.length || animating || isPhotoLoading;
   $('#reviewLater').hidden = mode !== 'hold' && !held;
   $('#utilitySpacer').hidden = !$('#reviewLater').hidden;
   $('#reviewLater').title = mode === 'hold' ? 'Return to remaining photos' : 'Review held photos';
@@ -40,7 +41,7 @@ function updatePolish() {
   }
 }
 async function decide(value) {
-  const p = current(); if (!p || animating) return;
+  const p = current(); if (!p || animating || isPhotoLoading || !photoReady) return;
   animating = true;
   for (const id of ['reject','hold','choose']) $('#' + id).disabled = true;
   const view = $('#viewer'), stamp = $('#swipeStamp');
@@ -82,7 +83,7 @@ document.addEventListener('keydown', e => {
 });
 let start;
 $('#viewer').onpointerdown = e => {
-  if (!current() || animating || e.target.closest('button') || e.button > 0) return;
+  if (!current() || animating || isPhotoLoading || !photoReady || e.target.closest('button') || e.button > 0) return;
   start = {x:e.clientX,y:e.clientY}; $('#viewer').setPointerCapture(e.pointerId);
 };
 $('#viewer').onpointermove = e => {
@@ -168,7 +169,7 @@ $('#folderFiles').onchange = e => $('#files').onchange(e);
 
 $('#emptyAdd').onclick = () => $('#files').click();
 $('#fullSize').onclick = () => { const p=current(); if(p) window.open(imageSource(p),'_blank','noopener'); };
-$('#undo').onclick = () => { if(animating || !history.length)return; const h=history.pop(); choices[h.id]=h.previous;mode=h.mode;heldPass=h.heldPass;focusedPhotoId=h.focusedPhotoId || h.id;save();render(); };
+$('#undo').onclick = () => { if(animating || isPhotoLoading || !history.length)return; const h=history.pop(); choices[h.id]=h.previous;mode=h.mode;heldPass=h.heldPass;focusedPhotoId=h.focusedPhotoId || h.id;save();render(); };
 render();
 // Fit the card to each original image rather than leaving a wide white frame.
 function fitPhotoCard() {
@@ -256,3 +257,42 @@ function renderFilmstrip() {
     strip.append(button);
   }
 }
+function syncPhotoControls() {
+  for (const id of ['reject','hold','choose']) $('#'+id).disabled = !current() || isPhotoLoading || !photoReady || animating;
+  $('#undo').disabled = !history.length || animating || isPhotoLoading;
+  $('#viewer').setAttribute('aria-busy', String(isPhotoLoading));
+}
+function loadCurrentPhoto(p, retry=false) {
+  const source=imageSource(p);
+  if(!retry && displayedSource===source)return;
+  displayedSource=source;
+  const version=++loadVersion, started=Date.now();
+  isPhotoLoading=true;photoReady=false;
+  $('#photo').style.display='none';$('#photo').removeAttribute('src');
+  $('#filename').textContent='Loading photo…';
+  $('#photoLoading').hidden=false;$('#loadingText').textContent='Loading photo…';$('#retryPhoto').hidden=true;
+  syncPhotoControls();
+  const incoming=new Image();
+  const fail=()=>{
+    if(version!==loadVersion)return;
+    clearTimeout(timeout);loadVersion++;isPhotoLoading=false;photoReady=false;
+    $('#loadingText').textContent='Photo could not load.';$('#retryPhoto').hidden=false;
+    $('#filename').textContent=p.name;syncPhotoControls();
+  };
+  const timeout=setTimeout(fail,45000);
+  incoming.onerror=fail;
+  incoming.onload=async()=>{
+    try{if(incoming.decode)await incoming.decode()}catch{fail();return}
+    if(version!==loadVersion)return;
+    clearTimeout(timeout);
+    setTimeout(()=>{
+      if(version!==loadVersion || current()?.id!==p.id)return;
+      $('#photo').src=source;$('#photo').alt=p.name;$('#photo').style.display='block';
+      $('#filename').textContent=p.name;$('#photoLoading').hidden=true;
+      photoReady=true;fitPhotoCard();
+      setTimeout(()=>{if(version!==loadVersion)return;isPhotoLoading=false;syncPhotoControls()},250);
+    },Math.max(0,350-(Date.now()-started)));
+  };
+  incoming.src=source;
+}
+$('#retryPhoto').onclick=()=>{const p=current();if(p)loadCurrentPhoto(p,true)};
