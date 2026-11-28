@@ -1,0 +1,10 @@
+{
+  "name": "framepick",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx netlify dev",
+    "check": "node --check public/app.js && node --check netlify/functions/drive.mjs && node --check netlify/functions/image.mjs"
+  }
+}
