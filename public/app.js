@@ -16,6 +16,7 @@ function render() {
   else { loadVersion++;isPhotoLoading=false;photoReady=false;displayedSource=null;$('#photoLoading').hidden=true;$('#photo').removeAttribute('src'); $('#filename').textContent = ''; $('#message').textContent = photos.length ? 'Done.' : 'Select photos to start.'; }
   for (const id of ['reject','hold','choose']) $('#' + id).disabled = !p || isPhotoLoading || !photoReady || animating;
   $('#selection').hidden = !photos.some(p => status(p) === 'chosen');
+  $('#decisionReview').hidden = !photos.length;
   updatePolish(); renderFilmstrip();
 }
 let animating = false, history = [];
@@ -72,8 +73,10 @@ $('#files').onchange = e => {
     const id = f.name + ':' + f.size + ':' + f.lastModified;
     if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
     urls.set(id, URL.createObjectURL(f));
-    if (!known.has(id)) { photos.push({id, name:f.name}); known.add(id); }
+    if (!known.has(id)) { photos.push({id, name:f.name,folder:f.webkitRelativePath ? f.webkitRelativePath.split('/').slice(0,-1).join('/') : ''}); known.add(id); }
   }
+  const firstFolder=Array.from(e.target.files).find(f=>f.webkitRelativePath);
+  if(firstFolder)$('#exportFolder').value=firstFolder.webkitRelativePath.split('/')[0];
   focusedPhotoId = null; mode = 'pending'; render(); e.target.value = '';
 };
 document.addEventListener('keydown', e => {
@@ -128,7 +131,7 @@ async function browseFolder(id, label, reset = false) {
     const data = await response.json();
     if (!response.ok) throw Error(data.error || 'Unable to load folder.');
     if (reset) folderHistory = [];
-    driveFolder = id; drivePhotos = data.photos || [];
+    driveFolder = id; label=data.name || label; drivePhotos = (data.photos || []).map(p=>({...p,folder:label}));
     $('#drivePath').textContent = label;
     $('#driveFolders').replaceChildren();
     for (const folder of data.folders || []) {
@@ -161,6 +164,7 @@ $('#driveBack').onclick = async () => {
   $('#driveBack').disabled = !folderHistory.length;
 };
 $('#loadDrivePhotos').onclick = () => {
+  $('#exportFolder').value=$('#drivePath').textContent || 'Selected photos';
   const known = new Set(photos.map(p => p.id));
   for (const p of drivePhotos) if (!known.has(p.id)) { photos.push(p); known.add(p.id); }
   focusedPhotoId = null; mode = 'pending'; render(); $('#driveDialog').close();
@@ -209,13 +213,14 @@ function renderGallery() {
     const name = document.createElement('span'); name.textContent = p.name;
     label.append(check, name); tile.append(open, label); list.append(tile);
   }
-  $('#galleryCount').textContent = selected().length + ' selected';
+  updateReviewTabs();
+  $('#downloadBundle').disabled = !selected().length;
   $('#export').disabled = $('#webExport').disabled = !selected().length;
 }
 function renderGalleryPreview() {
   const p = photos.find(photo => photo.id === galleryIds[previewIndex]); if (!p) return;
   $('#galleryImage').src = imageSource(p); $('#galleryImage').alt = p.name;
-  $('#galleryName').textContent = p.name;
+  $('#galleryName').textContent = p.name + ' · ' + ({chosen:'Selected',hold:'Later',rejected:'Passed',pending:'Not reviewed'}[status(p)]);
   $('#galleryToggle').textContent = status(p) === 'chosen' ? '✓ Selected — deselect' : '♡ Select photo';
   $('#galleryToggle').setAttribute('aria-pressed', String(status(p) === 'chosen'));
   $('#galleryLater').textContent = status(p) === 'hold' ? 'Saved for later' : '↓ Decide later';
@@ -296,3 +301,30 @@ function loadCurrentPhoto(p, retry=false) {
   incoming.src=source;
 }
 $('#retryPhoto').onclick=()=>{const p=current();if(p)loadCurrentPhoto(p,true)};
+
+let galleryType='chosen';
+function openDecisionGallery(type){
+  galleryType=type;galleryIds=photos.filter(p=>status(p)===type).map(p=>p.id);
+  renderGallery();$('#results').showModal();
+}
+function updateReviewTabs(){
+  const labels={chosen:'Selected',hold:'Later',rejected:'Passed'};
+  for(const type of Object.keys(labels)){
+    const button=$('#galleryTab-'+type);
+    button.textContent=labels[type]+' '+photos.filter(p=>status(p)===type).length;
+    button.setAttribute('aria-pressed',String(type===galleryType));
+  }
+  $('#galleryTitle').textContent={chosen:'Your favorites.',hold:'Decide later.',rejected:'Passed photos.'}[galleryType];
+  $('#galleryCount').textContent=galleryIds.length+' photos in this view · '+selected().length+' selected';
+  $('#decisionReview').hidden=!photos.length;
+}
+for(const type of ['chosen','hold','rejected'])$('#galleryTab-'+type).onclick=()=>{galleryType=type;galleryIds=photos.filter(p=>status(p)===type).map(p=>p.id);renderGallery()};
+$('#decisionReview').onclick=()=>openDecisionGallery('rejected');
+$('#selection').onclick=()=>openDecisionGallery('chosen');
+$('#galleryReject').onclick=()=>{const p=photos.find(p=>p.id===galleryIds[previewIndex]);if(p)galleryChoice(p,'rejected')};
+$('#downloadBundle').onclick=()=>{
+  if(!selected().length||!confirmed())return;
+  const folder=$('#exportFolder').value.trim()||'Selected photos';
+  const bundle=selectionBundle(folder,photos,status);
+  download(bundle.name,bundle.bytes,'application/zip');
+};
