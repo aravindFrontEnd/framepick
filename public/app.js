@@ -4,7 +4,8 @@ let photos = [], choices = {}, urls = new Map(), mode = 'pending', heldPass = []
 try { choices = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch {}
 const status = p => choices[p.id] || 'pending';
 const queue = () => photos.filter(p => mode === 'hold' ? heldPass.includes(p.id) : status(p) === 'pending');
-const current = () => queue()[0];
+let focusedPhotoId = null;
+const current = () => photos.find(p => p.id === focusedPhotoId) || queue()[0];
 function save() { try { localStorage.setItem(storageKey, JSON.stringify(choices)); } catch {} }
 function render() {
   const p = current();
@@ -14,7 +15,7 @@ function render() {
   else { $('#photo').removeAttribute('src'); $('#filename').textContent = ''; $('#message').textContent = photos.length ? 'Done.' : 'Select photos to start.'; }
   for (const id of ['reject','hold','choose']) $('#' + id).disabled = !p;
   $('#selection').hidden = !photos.some(p => status(p) === 'chosen');
-  updatePolish();
+  updatePolish(); renderFilmstrip();
 }
 let animating = false, history = [];
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -52,15 +53,17 @@ async function decide(value) {
       await view.animate([{transform:view.style.transform || 'none',opacity:1},{transform,opacity:0}],{duration:260,easing:'cubic-bezier(.32,.05,.67,.99)'}).finished;
     }
   } catch {}
-  history.push({id:p.id,previous:status(p),mode,heldPass:[...heldPass]});
+  history.push({id:p.id,previous:status(p),mode,heldPass:[...heldPass],focusedPhotoId:p.id});
   choices[p.id] = value; heldPass = heldPass.filter(id => id !== p.id);
+  const next = queue().find(item => photos.indexOf(item) > photos.indexOf(p)) || queue()[0];
+  focusedPhotoId = next ? next.id : null;
   save(); resetDrag(); animating = false; render();
   if (!reducedMotion() && current() && view.animate) view.animate([{transform:'translateY(10px) scale(.985)',opacity:.3},{transform:'none',opacity:1}],{duration:240,easing:'ease-out'});
 }
 $('#reject').onclick = () => decide('rejected');
 $('#hold').onclick = () => decide('hold');
 $('#choose').onclick = () => decide('chosen');
-$('#reviewLater').onclick = () => { if (animating) return; mode = mode === 'hold' ? 'pending' : 'hold'; heldPass = photos.filter(p => status(p) === 'hold').map(p => p.id); render(); };
+$('#reviewLater').onclick = () => { if (animating) return; focusedPhotoId = null; mode = mode === 'hold' ? 'pending' : 'hold'; heldPass = photos.filter(p => status(p) === 'hold').map(p => p.id); render(); };
 $('#files').onchange = e => {
   const known = new Set(photos.map(p => p.id));
   for (const f of e.target.files) {
@@ -70,7 +73,7 @@ $('#files').onchange = e => {
     urls.set(id, URL.createObjectURL(f));
     if (!known.has(id)) { photos.push({id, name:f.name}); known.add(id); }
   }
-  mode = 'pending'; render(); e.target.value = '';
+  focusedPhotoId = null; mode = 'pending'; render(); e.target.value = '';
 };
 document.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || e.target.tagName === 'INPUT') return;
@@ -159,13 +162,13 @@ $('#driveBack').onclick = async () => {
 $('#loadDrivePhotos').onclick = () => {
   const known = new Set(photos.map(p => p.id));
   for (const p of drivePhotos) if (!known.has(p.id)) { photos.push(p); known.add(p.id); }
-  mode = 'pending'; render(); $('#driveDialog').close();
+  focusedPhotoId = null; mode = 'pending'; render(); $('#driveDialog').close();
 };
 $('#folderFiles').onchange = e => $('#files').onchange(e);
 
 $('#emptyAdd').onclick = () => $('#files').click();
 $('#fullSize').onclick = () => { const p=current(); if(p) window.open(imageSource(p),'_blank','noopener'); };
-$('#undo').onclick = () => { if(animating || !history.length)return; const h=history.pop(); choices[h.id]=h.previous;mode=h.mode;heldPass=h.heldPass;save();render(); };
+$('#undo').onclick = () => { if(animating || !history.length)return; const h=history.pop(); choices[h.id]=h.previous;mode=h.mode;heldPass=h.heldPass;focusedPhotoId=h.focusedPhotoId || h.id;save();render(); };
 render();
 // Fit the card to each original image rather than leaving a wide white frame.
 function fitPhotoCard() {
@@ -183,7 +186,7 @@ render = function() { originalRender(); fitPhotoCard(); };
 fitPhotoCard();
 let galleryIds = [], previewIndex = 0;
 function galleryChoice(p, value) {
-  history.push({id:p.id,previous:status(p),mode,heldPass:[...heldPass]});
+  history.push({id:p.id,previous:status(p),mode,heldPass:[...heldPass],focusedPhotoId:p.id});
   choices[p.id] = value;
   save(); render(); renderGallery();
   if ($('#galleryPreview').open) renderGalleryPreview();
@@ -229,3 +232,27 @@ $('#galleryPreview').addEventListener('keydown', e => {
   if(e.key === 'ArrowLeft') { e.preventDefault(); $('#galleryPrev').click(); }
   if(e.key === 'ArrowRight') { e.preventDefault(); $('#galleryNext').click(); }
 });
+function renderFilmstrip() {
+  const strip = $('#filmstrip');
+  strip.replaceChildren();
+  strip.hidden = !photos.length;
+  const p = current();
+  const index = p ? photos.indexOf(p) : photos.length - 1;
+  const startIndex = Math.max(0, Math.min(index - 3, photos.length - 7));
+  for (let i = startIndex; i < Math.min(photos.length, startIndex + 7); i++) {
+    const item = photos[i], button = document.createElement('button');
+    button.className = 'film-thumb';
+    button.classList.toggle('is-current', item.id === p?.id);
+    button.setAttribute('aria-label', 'Compare ' + item.name);
+    if (item.id === p?.id) button.setAttribute('aria-current', 'true');
+    button.title = item.name;
+    const image = document.createElement('img'); image.src = imageSource(item); image.alt = item.name;
+    image.loading = 'lazy'; image.decoding = 'async';
+    const marker = document.createElement('span'); marker.className = 'film-status ' + status(item);
+    marker.textContent = {chosen:'♥',hold:'↓',rejected:'×',pending:''}[status(item)];
+    const name = document.createElement('span'); name.className = 'film-name'; name.textContent = item.name;
+    button.append(image, marker, name);
+    button.onclick = () => { if (animating) return; focusedPhotoId = item.id; resetDrag(); render(); };
+    strip.append(button);
+  }
+}
